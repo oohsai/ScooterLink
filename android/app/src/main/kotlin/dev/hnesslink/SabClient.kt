@@ -195,14 +195,33 @@ class SabClient(
         }
     }
 
+    /** Sends one confirmed display probe to Data.ControlPoint; the bike's receipt is logged as it arrives. */
+    fun sendProbe(probe: Probe) {
+        scope.launch {
+            try {
+                val c = characteristics[Sab.Data.controlPoint] ?: throw GattError("not connected")
+                requestId = (requestId + 1) and 0xFF
+                val bytes = probe.build(requestId)
+                note("PROBE '${probe.title}': sending ${bytes.hex()}")
+                write(c, bytes)
+                AppState.fact("probe.${probe.id}", "sent ${bytes.hex()}")
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                note("Probe failed: ${e.message}", true)
+            }
+        }
+    }
+
     // MARK: Connection flow
 
     private suspend fun runFlow(g: BluetoothGatt) {
         try {
+            AppState.facts.value = emptyMap()
             ensureBond(g.device)
             requestMtu(g)
             discover(g)
-            readVehicleInfo()
+            dumpAll(g)
             phase = Phase.SECURING
             secure(g.device.address)
             phase = Phase.ASSIGNING
@@ -263,22 +282,38 @@ class SabClient(
         }
     }
 
-    private suspend fun readVehicleInfo() {
+    /** Reads every readable characteristic once, for the survey report. Never writes. */
+    private suspend fun dumpAll(g: BluetoothGatt) {
+        val entries = mutableListOf<DumpEntry>()
         val info = linkedMapOf<String, String>()
-        for ((uuid, name) in Sab.VehicleInfo.characteristics) {
-            val c = characteristics[uuid] ?: continue
-            if (c.properties and BluetoothGattCharacteristic.PROPERTY_READ == 0) continue
-            try {
-                val value = read(c)
-                info[name] = value.hex()
-                note("Vehicle $name: ${value.hex()}")
-            } catch (e: CancellationException) {
-                throw e
-            } catch (e: Exception) {
-                note("Vehicle $name unreadable: ${e.message}", true)
+        for (service in g.services) {
+            for (c in service.characteristics) {
+                val readable = c.properties and BluetoothGattCharacteristic.PROPERTY_READ != 0
+                var value: String? = null
+                var why: String? = null
+                when {
+                    service.uuid == Sab.HID_SERVICE -> why = "skipped: Android-owned HID service"
+                    c.uuid == Sab.Security.dataSource -> why = "skipped: protocol-sensitive (only read after the key exchange)"
+                    !readable -> Unit
+                    else -> try {
+                        value = read(c).hex()
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (e: Exception) {
+                        why = "read failed: ${e.message}"
+                    }
+                }
+                entries += DumpEntry(Sab.name(service.uuid), Sab.name(c.uuid), c.uuid.toString(), props(c.properties), value, why)
+                val vehicle = Sab.VehicleInfo.characteristics.firstOrNull { it.first == c.uuid }
+                if (vehicle != null && value != null) {
+                    info[vehicle.second] = value
+                    note("Vehicle ${vehicle.second}: $value")
+                }
             }
         }
+        AppState.gattDump.value = entries
         AppState.vehicleInfo.value = info
+        note("Survey: read ${entries.count { it.value != null }} of ${entries.size} characteristics")
     }
 
     private suspend fun secure(address: String) {
@@ -288,9 +323,12 @@ class SabClient(
         val statusValue = status?.let { read(it) } ?: byteArrayOf(0)
         val alreadyKeyed = statusValue.contentEquals(byteArrayOf(1))
         note("Security status: ${statusValue.hex()}${if (alreadyKeyed) " (bike already holds a key)" else " (no key yet)"}")
+        AppState.fact("security.status", "${statusValue.hex()} (${if (alreadyKeyed) "bike holds a key" else "no key"})")
 
         var key = store.key(address)
+        if (alreadyKeyed && key != null) AppState.fact("security.keyExchange", "skipped: reused the saved key")
         if (alreadyKeyed && key == null) {
+            AppState.fact("security.keyExchange", "blocked: bike holds a key from another phone/app")
             throw GattError(
                 "The bike already holds a key from another phone/app (RoadSync). Delete the phone pairing " +
                     "in the bike's Bluetooth menu, switch the ignition off and on, then reconnect.",
@@ -307,14 +345,18 @@ class SabClient(
             store.saveKey(address, newKey)
             key = newKey
             note("🔑 Got and saved the bike's key")
+            AppState.fact("security.keyExchange", "performed: RSA-1024 request answered with a valid AES key")
         }
         val aesKey = key ?: throw GattError("no key")
         write(control, SabCrypto.validationCommand(aesKey))
         val answer = read(source)
         try {
-            note("🔓 Key validated (increment ${SabCrypto.checkValidationResponse(answer, aesKey)})")
+            val increment = SabCrypto.checkValidationResponse(answer, aesKey)
+            note("🔓 Key validated (increment $increment)")
+            AppState.fact("security.validation", "ok (increment $increment)")
         } catch (e: SabException) {
             note("Validation answer: ${answer.hex()}", true)
+            AppState.fact("security.validation", "FAILED: ${e.message}; answer ${answer.hex()}")
             throw e
         }
     }
@@ -323,7 +365,8 @@ class SabClient(
         val control = characteristics[Sab.Assignment.control] ?: return
         setNotify(control)
         var failures = 0
-        for (bytes in Assignments.all(AppState.settings.value.registerColours)) {
+        val registrations = Assignments.all(AppState.settings.value.registerColours)
+        for (bytes in registrations) {
             drain()
             write(control, bytes)
             val result = withTimeoutOrNull(3_000) { assignmentResults.receive() }
@@ -337,6 +380,8 @@ class SabClient(
         val end = withTimeoutOrNull(3_000) { assignmentResults.receive() }
         note(if (end != null) "Assignments end: ${end.hex()}" else "No end notification (continuing)")
         if (failures > 0) note("$failures assignment(s) failed; buttons may still work", true)
+        AppState.fact("assignments", "${registrations.size - failures} accepted, $failures refused of ${registrations.size}" +
+            (if (end != null) "; end answered ${end.hex()}" else "; end not answered"))
     }
 
     private fun drain() { while (assignmentResults.tryReceive().isSuccess) { /* discard stale results */ } }
@@ -505,7 +550,7 @@ class SabClient(
             }
             Sab.Assignment.control -> assignmentResults.trySend(value)
             Sab.BATTERY_LEVEL -> AppState.battery.value = value.firstOrNull()?.toInt()?.and(0xFF)
-            Sab.Data.controlPoint -> note("⇠ Data.ControlPoint: ${value.hex()}")
+            Sab.Data.controlPoint -> note("⇠ Data.ControlPoint: ${value.hex()} (${describeReceipt(value)})")
             else -> note("⇠ ${Sab.name(uuid)}: ${value.hex()}")
         }
     }

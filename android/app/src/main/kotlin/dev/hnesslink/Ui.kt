@@ -28,10 +28,12 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.Button
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.ColorScheme
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Tab
 import androidx.compose.material3.TabRow
@@ -259,7 +261,7 @@ private fun openListenerSettings(context: Context) {
 @Composable
 fun DiagnosticsScreen(onBack: () -> Unit) {
     var tab by remember { mutableIntStateOf(0) }
-    val tabs = listOf("Devices", "Buttons", "Nav", "Log", "Settings")
+    val tabs = listOf("Survey", "Devices", "Buttons", "Nav", "Log", "Settings")
     Column(Modifier.fillMaxSize().systemBarsPadding()) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             TextButton(onClick = onBack) { Text("‹ Back") }
@@ -271,10 +273,11 @@ fun DiagnosticsScreen(onBack: () -> Unit) {
             }
         }
         when (tab) {
-            0 -> DevicesTab()
-            1 -> ButtonsTab()
-            2 -> NavTab()
-            3 -> LogTab()
+            0 -> SurveyTab()
+            1 -> DevicesTab()
+            2 -> ButtonsTab()
+            3 -> NavTab()
+            4 -> LogTab()
             else -> SettingsTab()
         }
     }
@@ -476,5 +479,176 @@ private fun SettingsTab() {
                     color = Muted, fontSize = 12.sp)
             }
         }
+    }
+}
+
+// MARK: Survey
+
+private val quickMarks = listOf(
+    "Ignition ON", "Ignition OFF", "Music started",
+    "Call incoming", "Call answered", "Call ended",
+    "SMS received", "Navigation started in RoadSync", "Navigation started in Google Maps",
+)
+
+private val displayMarks = listOf(
+    "Display: nothing changed", "Display: text appeared", "Display: icon or error symbol", "Display: glitch or stopped working",
+)
+
+@Composable
+private fun StepTitle(text: String) = Text(text, fontSize = 17.sp, fontWeight = FontWeight.Bold, color = Amber)
+
+@Composable
+private fun SurveyTab() {
+    val context = LocalContext.current
+    val phase by AppState.phase.collectAsStateWithLifecycle()
+    val capture by AppState.capture.collectAsStateWithLifecycle()
+    val map by AppState.buttonMap.collectAsStateWithLifecycle()
+    val settings by AppState.settings.collectAsStateWithLifecycle()
+    val dump by AppState.gattDump.collectAsStateWithLifecycle()
+    val client = Ble.client
+    var message by remember { mutableStateOf("") }
+    var typed by remember { mutableStateOf("") }
+    var armed by remember { mutableStateOf(false) }
+    var pending by remember { mutableStateOf<Probe?>(null) }
+    val ready = phase == Phase.READY
+
+    pending?.let { probe ->
+        AlertDialog(
+            onDismissRequest = { pending = null },
+            title = { Text("Send: ${probe.title}?") },
+            text = {
+                Text(probe.detail + "\n\nThis writes to the bike's display channel. If the bike stops showing its phone " +
+                    "screen afterwards, delete the pairing on the dash, Forget it in Android Bluetooth settings, and pair again.")
+            },
+            confirmButton = {
+                TextButton(onClick = { client?.sendProbe(probe); pending = null }) { Text("Send once") }
+            },
+            dismissButton = { TextButton(onClick = { pending = null }) { Text("Cancel") } },
+        )
+    }
+
+    LazyColumn(Modifier.fillMaxSize().padding(12.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        item {
+            Text("Survey: collect everything about this bike into one report. Work through the steps in order, " +
+                "with the bike stationary.", color = Muted, fontSize = 13.sp)
+        }
+        item {
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Box(Modifier.size(12.dp).clip(CircleShape).background(if (ready) Good else if (phase == Phase.FAILED) Bad else Amber))
+                Text(phase.label, modifier = Modifier.weight(1f))
+            }
+        }
+        item {
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Button(onClick = { client?.reconnect() }) { Text("Connect") }
+                Button(onClick = { Export.share(context) }) { Text("Export report") }
+            }
+        }
+
+        item { StepTitle("1  Pair and connect") }
+        item {
+            Text("Delete RoadSync's phone pairing on the dash, Forget the bike in Android Bluetooth settings, ignition on, " +
+                "then Devices → Scan → Connect (first time) or the Connect button above (afterwards). " +
+                "The app reads the whole GATT table on connect: ${if (dump.isEmpty()) "not read yet" else "${dump.size} characteristics read"}.",
+                color = Muted, fontSize = 13.sp)
+        }
+
+        item { StepTitle("2  Capture the four buttons") }
+        item {
+            Text("Tap Capture, press that handlebar button 3 times, then Apply. The most common byte becomes that button.",
+                color = Muted, fontSize = 13.sp)
+        }
+        items(listOf(Button.UP, Button.DOWN, Button.NEXT, Button.PREVIOUS)) { b ->
+            val codes = map.codes.filterValues { it == b }.keys.joinToString { "0x%02X".format(it) }.ifEmpty { "—" }
+            Column {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text("${b.label}: $codes", Modifier.weight(1f))
+                    if (capture?.button == b) {
+                        Button(onClick = { message = AppState.finishCapture { Store(context).saveButtonMap(it) } }) { Text("Apply") }
+                    } else {
+                        OutlinedButton(enabled = capture == null && ready, onClick = { message = ""; AppState.capture.value = Capture(b) }) {
+                            Text("Capture")
+                        }
+                    }
+                }
+                if (capture?.button == b) {
+                    val seen = capture?.counts.orEmpty()
+                    Text(if (seen.isEmpty()) "Press ${b.label} now…" else "Seen: " + seen.entries.joinToString { "0x%02X×%d".format(it.key, it.value) },
+                        color = Amber, fontSize = 13.sp)
+                }
+            }
+        }
+        if (message.isNotEmpty()) item { Text(message, color = Good, fontSize = 13.sp) }
+        item {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Column(Modifier.weight(1f)) {
+                    Text("Listen to the bike's unknown services")
+                    Text("Subscribes to the three unknown services (never firmware update) so their messages are logged. " +
+                        "Takes effect on the next connection.", color = Muted, fontSize = 12.sp)
+                }
+                Switch(checked = settings.explore, onCheckedChange = {
+                    val s = settings.copy(explore = it); AppState.settings.value = s; Store(context).saveSettings(s)
+                })
+            }
+        }
+
+        item { StepTitle("3  Mark what you do") }
+        item {
+            Text("Tap a mark right when it happens (or just after). It is written into the timeline next to the " +
+                "bytes the bike sends, so we can tell what caused what.", color = Muted, fontSize = 13.sp)
+        }
+        items(quickMarks.chunked(2)) { pair ->
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                pair.forEach { m -> OutlinedButton(onClick = { AppState.annotate(m) }, modifier = Modifier.weight(1f)) { Text(m, fontSize = 12.sp) } }
+                if (pair.size == 1) Spacer(Modifier.weight(1f))
+            }
+        }
+        item {
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                OutlinedTextField(value = typed, onValueChange = { typed = it }, label = { Text("Your own note") },
+                    modifier = Modifier.weight(1f), singleLine = true)
+                OutlinedButton(enabled = typed.isNotBlank(), onClick = { AppState.annotate(typed.trim()); typed = "" }) { Text("Add") }
+            }
+        }
+
+        item { StepTitle("4  Display probes (advanced, optional)") }
+        item {
+            Text("Learns whether the bike's display accepts text screens, from the bike's answer and what you see. " +
+                "Each probe is tiny and sent once, after you confirm. Skip this if you would rather not risk a re-pair.",
+                color = Muted, fontSize = 13.sp)
+        }
+        item {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Switch(checked = armed, onCheckedChange = { armed = it })
+                Spacer(Modifier.size(8.dp))
+                Text("I understand the worst case is re-pairing the bike", fontSize = 13.sp)
+            }
+        }
+        items(Probes.all) { probe ->
+            Column {
+                OutlinedButton(enabled = armed && ready, onClick = { pending = probe }) { Text(probe.title) }
+                Text(probe.detail, color = Muted, fontSize = 12.sp)
+            }
+        }
+        item { Text("After a probe, mark what the display did:", fontSize = 13.sp) }
+        items(displayMarks.chunked(2)) { pair ->
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                pair.forEach { m -> OutlinedButton(onClick = { AppState.annotate(m) }, modifier = Modifier.weight(1f)) { Text(m.removePrefix("Display: "), fontSize = 12.sp) } }
+            }
+        }
+
+        item { StepTitle("5  Export") }
+        item {
+            Text("Export report writes one text file with the GATT table, vehicle info, security result, button bytes, " +
+                "display-probe answers and the whole timeline (the bike's address is left out). Share it to wherever you send me files.",
+                color = Muted, fontSize = 13.sp)
+        }
+        item {
+            Text("This app only sees what the bike says to it. To also capture what RoadSync writes (call, message and " +
+                "navigation commands), turn on Developer options → Bluetooth HCI snoop log, toggle Bluetooth off and on, " +
+                "use RoadSync with the same marks written down, then take a bug report straight afterwards.",
+                color = Muted, fontSize = 13.sp)
+        }
+        item { Button(onClick = { Export.share(context) }) { Text("Export report") } }
     }
 }

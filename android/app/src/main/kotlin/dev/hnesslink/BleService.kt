@@ -68,6 +68,10 @@ class BleService : Service() {
 
     private fun onButtonByte(code: Int) {
         val now = SystemClock.elapsedRealtime()
+        if (AppState.capture.value != null) {
+            AppState.recordCapture(code)
+            return
+        }
         AppState.learnTarget.value?.let { target ->
             val map = AppState.buttonMap.value.learn(code, target)
             AppState.buttonMap.value = map

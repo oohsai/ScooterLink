@@ -6,8 +6,8 @@ the handlebar buttons into media controls, and shows big, glanceable "faces" on 
 
 ## Status: read this first
 
-- ✅ Builds (`./gradlew assembleDebug`) and passes 25 JVM unit tests: the crypto, assignment bytes,
-  button decoding, gesture engine and navigation-text parser.
+- ✅ Builds (`./gradlew assembleDebug`) and passes 32 JVM unit tests: the crypto, assignment bytes,
+  button decoding, gesture engine, navigation-text parser, survey report and display probes.
 - ❌ **Never run against a real bike.** The H'ness is documented only from a read-only GATT dump
   ([../docs/HNESS.md](../docs/HNESS.md)). The service UUIDs match the PCX, but these are not known:
   the button byte values, whether the key exchange and assignments behave the same, and anything
@@ -19,6 +19,32 @@ the handlebar buttons into media controls, and shows big, glanceable "faces" on 
 
 The app is built to find out, safely: it logs every byte, lets you re-learn each button, and
 never writes to the firmware-update service or the Android-owned HID service.
+
+## Survey: collect everything about the bike
+
+Diagnostics → **Survey** is a guided data-collection run that ends in one text report you can send
+back, so the bike's display and protocol can be worked out from real data:
+
+1. **Connect** with the existing pairing method (delete RoadSync's pairing on the dash, Forget the
+   bike in Android, then Scan/Connect). On connect the app reads **every readable characteristic**
+   once (device info, the six vehicle-information values, battery, etc.) and records the
+   security and button-setup results.
+2. **Capture the four buttons**: tap Capture, press that button 3 times, tap Apply. The most common
+   byte is assigned, and every byte seen is recorded.
+3. **Mark events** (ignition, call, SMS, navigation, music, your own notes). Marks land in the
+   timeline next to the bytes the bike sends, so cause and effect can be matched.
+4. **Display probes (optional, advanced):** two tiny, confirmed-one-at-a-time commands, "request
+   phone screen" and a header-only "HI" screen using only the built-in black/white. The bike's
+   receipt (accepted, or refused with an error position) plus what you see tells us whether this
+   display accepts text screens. The worst case seen on the PCX was a re-pair.
+5. **Export report**: one `.txt` with the GATT table, vehicle info next to the PCX reference
+   values, security result, button bytes, probe answers and the timeline. The bike's address is
+   left out.
+
+What the survey can and cannot tell you: it records what the bike says to *this app*. It cannot see
+what RoadSync writes to the bike (call, message and navigation commands) and it cannot measure the
+display directly; for RoadSync's own traffic use the HCI snoop log steps in the Survey tab. The
+display's capability comes from the vehicle-info value, the probe receipts and your photos.
 
 ## First run
 
@@ -80,7 +106,10 @@ app/src/main/kotlin/dev/hnesslink/
   NavListener.kt  Google Maps notification + media session reader
   NavParser.kt    instruction / distance / ETA extraction
   MediaActions.kt media keys and volume
-  Ui.kt           Compose: ride screen, faces, diagnostics
+  Probes.kt       the two gated display probes
+  SurveyReport.kt report builder (plain text)
+  Export.kt       writes the report and opens the share sheet
+  Ui.kt           Compose: ride screen, faces, diagnostics, survey
 app/src/test/…    JVM unit tests
 ```
 

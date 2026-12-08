@@ -150,3 +150,12 @@ object Assignments {
         return status != 1 && status != 13
     }
 }
+
+/** Receipt on Data.ControlPoint: [command, requestId, status, errorPosition?]; status 1 = OK. */
+fun describeReceipt(d: ByteArray): String {
+    if (d.size !in 3..4) return "not a receipt"
+    val status = d[2].toInt() and 0xFF
+    val command = "command 0x%02X request %d".format(d[0].toInt() and 0xFF, d[1].toInt() and 0xFF)
+    return if (status == 1) "$command: accepted"
+    else "$command: REFUSED (status $status${if (d.size == 4) ", error at byte ${d[3].toInt() and 0xFF}" else ""})"
+}
