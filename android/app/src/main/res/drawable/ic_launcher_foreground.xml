@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <!-- A simple handlebar-and-link glyph. -->
+    <path
+        android:fillColor="#FFB000"
+        android:pathData="M30,50 L78,50 L78,58 L30,58 Z" />
+    <path
+        android:fillColor="#FFB000"
+        android:pathData="M24,44 a8,8 0 1,0 0,20 a8,8 0 1,0 0,-20 M84,44 a8,8 0 1,0 0,20 a8,8 0 1,0 0,-20" />
+    <path
+        android:fillColor="#FFFFFF"
+        android:pathData="M54,62 L62,78 L46,78 Z" />
+</vector>

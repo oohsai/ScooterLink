@@ -161,6 +161,12 @@ Run the self-tests on a Mac:
 cd App && xcrun swiftc -o /tmp/sl-test Sources/SABCrypto.swift Sources/SABProtocol.swift Sources/DashScreen.swift Tests/main.swift && /tmp/sl-test
 ```
 
+## Android (CB350 H'ness, work in progress)
+
+`android/` holds a separate Android app for a Honda CB350 H'ness, with phone-side "faces"
+(Google Maps directions, music, bike status). It builds and has unit tests, but has not been run
+on a bike yet. See [android/README.md](android/README.md) and [docs/HNESS.md](docs/HNESS.md).
+
 ## Legal
 
 ScooterLink is an independent project. It is **not affiliated with, endorsed by, or supported by
