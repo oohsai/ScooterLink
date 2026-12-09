@@ -79,6 +79,18 @@ switches face. Faces: **Navigation** (distance, instruction, ETA from Google Map
 Open the app once after the ignition is on; the foreground service then keeps the connection and
 reconnects after each stop. Android will not start the app by itself.
 
+## Download
+
+A prebuilt debug APK is in [`releases/HnessLink-0.1-debug.apk`](releases/HnessLink-0.1-debug.apk)
+(Android 13+, built from source commit `b323050`, debug-signed). SHA-256:
+
+```
+296c328b188df0c9c11f4c4de7d2f122a6495739aa5af9c30fe5871b7c3c5218
+```
+
+Open the file on your phone and allow installs from that source, or `adb install -r` it. Treat it as
+a test build: it has not been run against a bike yet.
+
 ## Build and install
 
 Android Studio: open this `android/` folder and run. Command line (JDK 17+, Android SDK 35):
